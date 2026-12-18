@@ -1,0 +1,9 @@
+# PDF → Markdown
+pymupdf4llm>=1.28.0
+
+# LLM 调用：文本走 OpenAI 兼容端点；扫描件 OCR 可选 dashscope 原生接口
+openai>=1.0.0
+dashscope>=2.0.0
+
+# 环境变量
+python-dotenv>=1.0.0

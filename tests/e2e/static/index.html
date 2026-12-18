@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentFlow 对话测试台</title>
+<style>
+  :root { --bg:#0f1419; --panel:#1a2029; --line:#2a3441; --fg:#d5dde6; --dim:#7d8a99;
+          --tok:#3fb96f; --sen:#3fa9b9; --ns:#9a6ff0; --ne:#667; --we:#e0a23f; --err:#e05f5f; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:13px/1.5 "SF Mono", Consolas, "Courier New", monospace; }
+  header { padding:8px 16px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:baseline; }
+  header h1 { font-size:15px; margin:0; }
+  header .dim { color:var(--dim); font-size:12px; }
+  main { display:grid; grid-template-columns:360px 1fr; gap:12px; padding:12px 16px;
+         height:calc(100vh - 46px); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; }
+  .panel h2 { font-size:12px; color:var(--dim); margin:0 0 8px; text-transform:uppercase; letter-spacing:.05em; }
+  label { display:block; margin:8px 0 2px; color:var(--dim); font-size:12px; }
+  input, select, textarea, button { width:100%; background:#10161d; color:var(--fg);
+         border:1px solid var(--line); border-radius:5px; padding:6px 8px; font:inherit; }
+  input:focus, textarea:focus { outline:none; border-color:var(--ns); }
+  textarea { resize:vertical; min-height:56px; }
+  button { cursor:pointer; background:#233247; margin-top:10px; }
+  button:hover { background:#2c3f58; }
+  pre { background:#10161d; border:1px solid var(--line); border-radius:5px; padding:8px;
+        overflow:auto; white-space:pre-wrap; word-break:break-all; margin:6px 0 0; }
+  #events { height:calc(100% - 250px); min-height:180px; overflow:auto; }
+  .ev { padding:1px 0; white-space:pre-wrap; word-break:break-all; }
+  .ev .t { color:var(--dim); display:inline-block; min-width:64px; }
+  .ev .ty { display:inline-block; min-width:92px; font-weight:bold; }
+  .ev-token .ty, .ev-token .payload { color:var(--tok); }
+  .ev-sentence .ty, .ev-sentence .payload { color:var(--sen); }
+  .ev-node_start .ty { color:var(--ns); }
+  .ev-node_end .ty { color:var(--ne); }
+  .ev-workflow_end .ty { color:var(--we); }
+  .ev-node_error .ty, .ev-proxy_error .ty { color:var(--err); }
+  .stats { display:flex; gap:14px; flex-wrap:wrap; margin:8px 0; }
+  .stat b { color:var(--we); }
+  #answer { max-height:180px; overflow:auto; }
+  .chk { padding:1px 0; }
+  .chk .ok { color:var(--tok); } .chk .no { color:var(--err); }
+  .run { padding:3px 6px; border:1px solid var(--line); border-radius:5px; margin:4px 0;
+         cursor:pointer; display:flex; justify-content:space-between; gap:8px; }
+  .run:hover { border-color:var(--ns); }
+  .run .p { color:var(--tok); } .run .f { color:var(--err); }
+  #send { background:#2d5a3d; } #send:hover { background:#38704c; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AgentFlow 对话测试台</h1>
+  <span class="dim">POST /api/chat · SSE 流式代理</span>
+  <span class="dim" id="status"></span>
+</header>
+<main>
+  <div class="panel">
+    <h2>请求参数</h2>
+    <label>用例库</label>
+    <select id="caseSel"><option value="">— 手动输入 —</option></select>
+    <label>workflow</label>
+    <input id="workflow" value="knowledge_qa">
+    <label>query</label>
+    <input id="query" value="退换货政策是什么？">
+    <label>variables（JSON 对象，可选；如 {"audio_url": "https://.../a.mp3"}）</label>
+    <textarea id="variables" placeholder="{}"></textarea>
+    <label>chatId（可选，续聊）</label>
+    <input id="convId" placeholder="留空开新会话">
+    <button id="send">发送（SSE 流式）</button>
+    <h2 style="margin-top:14px">实际发送 JSON</h2>
+    <pre id="preview"></pre>
+    <h2 style="margin-top:14px">运行历史（本服务实例）</h2>
+    <div id="runs">加载中…</div>
+  </div>
+  <div class="panel" style="display:flex;flex-direction:column;">
+    <div class="stats" id="statBar">
+      <span class="stat">answer_type <b id="stType">-</b></span>
+      <span class="stat">首 token <b id="stFirst">-</b></span>
+      <span class="stat">tokens <b id="stTokens">0</b></span>
+      <span class="stat">sentences <b id="stSent">0</b></span>
+      <span class="stat">总耗时 <b id="stTotal">-</b></span>
+    </div>
+    <h2>事件流（逐帧到达；token 绿 / sentence 蓝 / workflow_end 橙）</h2>
+    <div id="events"></div>
+    <h2 style="margin-top:10px">回答全文（token 实时拼接）</h2>
+    <pre id="answer"></pre>
+    <h2 style="margin-top:10px">契约断言（与 runner.py 同口径）</h2>
+    <div id="checks"></div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const escapeHtml = s => String(s).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let CASES = {}, expectCfg = {}, curRunId = null, t0 = 0, answered = '',
+    tokenCount = 0, sentCount = 0, firstToken = null;
+
+function buildRequest() {
+  const b = { workflow: $('workflow').value.trim(), query: $('query').value };
+  const varsText = $('variables').value.trim();
+  if (varsText) {
+    let vars;
+    try { vars = JSON.parse(varsText); }
+    catch (e) { alert('variables 不是合法 JSON：' + e.message); return null; }
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) {
+      alert('variables 必须是 JSON 对象'); return null;
+    }
+    if (Object.keys(vars).length) b.variables = vars;
+  }
+  if ($('convId').value.trim()) b.chatId = $('convId').value.trim();
+  return b;
+}
+
+function refreshPreview() {
+  const req = buildRequest();
+  if (!req) return;
+  const caseName = $('caseSel').value;
+  $('preview').textContent = JSON.stringify(
+    caseName ? { case: caseName, name: CASES[caseName]?.name, request: req, expect: expectCfg } : req,
+    null, 2);
+}
+
+async function loadCases() {
+  const list = await (await fetch('/api/cases')).json();
+  for (const c of list) {
+    CASES[c.case] = c;
+    const o = document.createElement('option');
+    o.value = c.case; o.textContent = `${c.case} — ${c.name || ''}`;
+    $('caseSel').appendChild(o);
+  }
+  $('caseSel').onchange = () => {
+    const c = CASES[$('caseSel').value];
+    if (c) {
+      $('workflow').value = c.request.workflow || '';
+      $('query').value = c.request.query || '';
+      $('variables').value = c.request.variables ? JSON.stringify(c.request.variables) : '';
+      $('convId').value = c.request.chatId || '';
+      expectCfg = c.expect || {};
+    } else { expectCfg = {}; }
+    refreshPreview();
+  };
+  ['workflow', 'query', 'variables', 'convId'].forEach(id =>
+    $(id).addEventListener('input', refreshPreview));
+  refreshPreview();
+}
+
+async function loadRuns() {
+  const runs = await (await fetch('/api/runs')).json();
+  $('runs').innerHTML = runs.length ? '' : '<span style="color:var(--dim)">（空，发一条后在此回看）</span>';
+  for (const r of runs) {
+    const d = document.createElement('div');
+    d.className = 'run';
+    d.innerHTML = `<span>${escapeHtml((r.started_at || '').slice(11))} ${escapeHtml(r.case || '(手动)')}</span>
+      <span class="${r.passed ? 'p' : 'f'}">${r.passed ? 'PASS' : 'FAIL'} ${r.total_ms ?? '-'}ms</span>`;
+    d.onclick = () => fetchRun(r.run_id);
+    $('runs').appendChild(d);
+  }
+}
+
+function addEventRow(ev, atMs) {
+  const el = document.createElement('div');
+  el.className = 'ev ev-' + ev.type;
+  const ms = atMs.toFixed(0).padStart(6, ' ');
+  let payload = '';
+  if (ev.type === 'token' || ev.type === 'sentence') payload = JSON.stringify(ev.data ?? '');
+  else if (ev.data != null) payload = JSON.stringify(ev.data).slice(0, ev.type === 'workflow_end' ? 6000 : 300);
+  el.innerHTML = `<span class="t">+${ms}ms</span><span class="ty">${escapeHtml(ev.type)}</span><span class="payload">${escapeHtml(payload)}</span>`;
+  $('events').appendChild(el);
+  el.scrollIntoView({ block: 'nearest' });
+}
+
+function renderChecks(checks) {
+  $('checks').innerHTML = '';
+  for (const c of checks || []) {
+    const el = document.createElement('div');
+    el.className = 'chk';
+    el.innerHTML = `<span class="${c.passed ? 'ok' : 'no'}">${c.passed ? '✓' : '✗'}</span> ${escapeHtml(c.name)} ${escapeHtml(c.detail || '')}`;
+    $('checks').appendChild(el);
+  }
+}
+
+function showRun(runId) {
+  const run = RUNS_CACHE[runId];
+  if (!run) return;
+  curRunId = runId;
+  $('events').innerHTML = '';
+  for (const e of run.events || []) addEventRow(e.event, e.at_ms);
+  $('statBar').querySelector('#stType').textContent = run.stats?.answer_type ?? '-';
+  $('stFirst').textContent = run.stats?.first_token_ms != null ? run.stats.first_token_ms + 'ms' : '-';
+  $('stTokens').textContent = run.stats?.tokens ?? 0;
+  $('stSent').textContent = run.stats?.sentences ?? 0;
+  $('stTotal').textContent = run.stats?.total_ms != null ? run.stats.total_ms + 'ms' : '-';
+  $('answer').textContent = run.answer?.content || JSON.stringify(run.answer ?? '');
+  renderChecks(run.checks);
+}
+let RUNS_CACHE = {};
+
+async function fetchRun(runId) {
+  const resp = await fetch('/api/runs/' + runId);
+  if (!resp.ok) return;
+  const run = await resp.json();
+  RUNS_CACHE[runId] = run;
+  showRun(runId);
+}
+
+async function send() {
+  const req = buildRequest();
+  if (!req) return;
+  const caseName = $('caseSel').value;
+  const payload = caseName
+    ? { case: caseName, name: CASES[caseName]?.name, request: req, expect: expectCfg }
+    : { request: req, expect: expectCfg };
+  $('events').innerHTML = ''; $('answer').textContent = '';
+  $('checks').innerHTML = ''; $('status').textContent = '请求中…';
+  answered = ''; tokenCount = 0; sentCount = 0; firstToken = null;
+  $('stType').textContent = '-'; $('stFirst').textContent = '-';
+  $('stTokens').textContent = '0'; $('stSent').textContent = '0'; $('stTotal').textContent = '-';
+  t0 = performance.now();
+  try {
+    const resp = await fetch('/api/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    curRunId = resp.headers.get('X-Run-Id');
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const frame = buf.slice(0, idx); buf = buf.slice(idx + 2);
+        for (const line of frame.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          let ev;
+          try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
+          const ms = performance.now() - t0;
+          addEventRow(ev, ms);
+          if (ev.type === 'token') {
+            if (firstToken === null) { firstToken = ms; $('stFirst').textContent = Math.round(ms) + 'ms'; }
+            tokenCount += 1; $('stTokens').textContent = tokenCount;
+            answered += ev.data ?? ''; $('answer').textContent = answered;
+          } else if (ev.type === 'sentence') {
+            sentCount += 1; $('stSent').textContent = sentCount;
+          } else if (ev.type === 'node_start' && ev.data?.type) {
+            $('stType').textContent = ev.data.type;
+          }
+        }
+      }
+    }
+    $('stTotal').textContent = Math.round(performance.now() - t0) + 'ms';
+    if (curRunId) {
+      await fetchRun(curRunId);
+      $('status').textContent = RUNS_CACHE[curRunId]?.passed ? 'PASS' : 'FAIL';
+    } else { $('status').textContent = ''; }
+  } catch (e) {
+    $('status').textContent = '请求失败: ' + e.message;
+  }
+  loadRuns();
+}
+
+$('send').onclick = send;
+loadCases();
+loadRuns();
+</script>
+</body>
+</html>

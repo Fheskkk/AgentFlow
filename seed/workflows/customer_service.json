@@ -1,0 +1,50 @@
+{
+  "name": "customer_service",
+  "description": "客服示例：意图分类后分别走知识库问答或直接对话（default 兜底边）。",
+  "answer_nodes": ["answer_rag", "answer_direct"],
+  "nodes": [
+    {
+      "id": "intent_1",
+      "type": "llm_intent",
+      "config": {
+        "prompt": "你是客服意图分类器。将用户消息分为以下意图之一：\n- product: 产品功能、价格、方案、政策咨询\n- aftersale: 售后、退换货、故障报修\n- chat: 闲聊、问候、与业务无关\n只输出 JSON：{\"intent\": \"<product|aftersale|chat>\", \"reason\": \"<一句话理由>\"}",
+        "output_schema": {"intent": "string", "reason": "string"}
+      }
+    },
+    {
+      "id": "kb_1",
+      "type": "kb_search",
+      "config": {
+        "kb": "support",
+        "top_k": 5,
+        "query_expand": false
+      }
+    },
+    {
+      "id": "answer_rag",
+      "type": "llm_answer",
+      "config": {
+        "answer_type": "chat",
+        "system": "你是客服助手。仅依据参考资料回答，资料里没有的就坦诚说不知道，不要编造。\n\n参考资料：\n{{kb_1.context}}",
+        "user": "{{input.query}}",
+        "history_limit": 10
+      }
+    },
+    {
+      "id": "answer_direct",
+      "type": "llm_answer",
+      "config": {
+        "answer_type": "chat",
+        "system": "你是客服助手，友好、简洁地回应闲聊和问候，一两句话即可。",
+        "user": "{{input.query}}",
+        "history_limit": 6
+      }
+    }
+  ],
+  "edges": [
+    {"from": "intent_1", "to": "kb_1",
+     "when": {"var": "intent_1.intent", "in": ["product", "aftersale"]}},
+    {"from": "kb_1", "to": "answer_rag"},
+    {"from": "intent_1", "to": "answer_direct", "default": true}
+  ]
+}

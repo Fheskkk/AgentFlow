@@ -1,0 +1,120 @@
+{
+  "name": "support_assistant",
+  "description": "综合助手示例：可选语音输入 → 决策节点多问题路由 → 知识库流式回答 / 结构化动作输出 / 直接对话 / 静态兜底。",
+  "answer_nodes": ["answer_kb", "answer_action", "answer_chat", "reply_fallback"],
+  "nodes": [
+    {
+      "id": "asr_1",
+      "type": "asr",
+      "config": {
+        "url": "{{input.variables.audio_url}}",
+        "format": "mp3",
+        "provider": "auto"
+      }
+    },
+    {
+      "id": "route_1",
+      "type": "decision",
+      "config": {
+        "backend": "llm",
+        "state": {
+          "content": "{{asr_1.text}}"
+        },
+        "instructions": "你是一个任务路由器，根据用户输入判断诉求并评估是否需要立即处理。",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "用户的核心诉求属于哪一类？",
+            "criteria": {
+              "knowledge_qa": "咨询产品、政策、流程、规则等知识，希望得到文字解答",
+              "structured_action": "需要生成结构化操作结果（如创建或更新工单/记录、返回机器可执行的 JSON）",
+              "chitchat": "问候、闲聊、感谢等无需检索的简单对话"
+            }
+          },
+          "urgent": {
+            "type": "noul",
+            "instructions": "用户是否明确表达了强烈不满、投诉或要求立即处理？"
+          }
+        }
+      }
+    },
+    {
+      "id": "kb_1",
+      "type": "kb_search",
+      "config": {
+        "kb": "support",
+        "query": "{{asr_1.text}}",
+        "top_k": 5,
+        "query_expand": true,
+        "intents_max": 3,
+        "per_intent_top_k": 3
+      }
+    },
+    {
+      "id": "answer_kb",
+      "type": "llm_answer",
+      "config": {
+        "answer_type": "chat",
+        "sentences": true,
+        "history_limit": 10,
+        "temperature": 0.3,
+        "system": "你是一个耐心、准确的知识库助手。请依据参考资料回答用户问题；资料没有覆盖时请明确说明无法确认，不要编造。\n\n参考资料：\n{{kb_1.context}}",
+        "user": "{{asr_1.text}}"
+      }
+    },
+    {
+      "id": "answer_action",
+      "type": "llm_answer",
+      "config": {
+        "answer_type": "action",
+        "stream": false,
+        "history_limit": 0,
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "enum": ["create", "update", "query", "other"]},
+            "target": {"type": "string"},
+            "result": {"type": "string"}
+          },
+          "required": ["action", "target", "result"],
+          "additionalProperties": false
+        },
+        "system": "你是结构化操作规划器。根据用户输入只输出一个 JSON 对象，不要输出其他文字：\n- action：从 create、update、query、other 中选择\n- target：操作对象（如工单、记录或事项名称；无法确定时填 unknown）\n- result：简短的处理结果或需要向用户确认的信息\n无法判断时 action 填 other，禁止编造具体系统数据。",
+        "user": "{{asr_1.text}}"
+      }
+    },
+    {
+      "id": "answer_chat",
+      "type": "llm_answer",
+      "config": {
+        "answer_type": "chat",
+        "history_limit": 6,
+        "temperature": 0.5,
+        "system": "你是一个友好、简洁的助手，直接回应用户的问候或简单对话，不要编造业务信息。",
+        "user": "{{asr_1.text}}"
+      }
+    },
+    {
+      "id": "reply_fallback",
+      "type": "reply",
+      "config": {
+        "answer_type": "notice",
+        "output": {
+          "message": "暂时无法处理该请求，请换一种方式描述。",
+          "code": "unsupported"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {"from": "asr_1", "to": "route_1"},
+    {"from": "route_1", "to": "kb_1",
+     "when": {"var": "route_1.answers.intent.choice", "eq": "knowledge_qa"}},
+    {"from": "kb_1", "to": "answer_kb"},
+    {"from": "route_1", "to": "answer_action",
+     "when": {"var": "route_1.answers.intent.choice", "eq": "structured_action"}},
+    {"from": "route_1", "to": "answer_chat",
+     "when": {"var": "route_1.answers.intent.choice", "eq": "chitchat"}},
+    {"from": "route_1", "to": "reply_fallback", "default": true}
+  ]
+}

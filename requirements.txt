@@ -1,0 +1,11 @@
+# 依赖版本固定：升级时修改版本 → make test → 在部署环境验证。
+# 直接依赖固定版本，传递依赖（starlette/pydantic_core 等）由 pip 解析。
+fastapi==0.162.4
+uvicorn[standard]==0.54.0
+pydantic==2.14.3
+pydantic-settings==2.16.2
+asyncpg==0.32.0
+openai==3.49.0
+httpx==0.28.1
+minio==7.2.20
+python-multipart==0.0.33

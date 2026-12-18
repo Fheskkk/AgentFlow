@@ -1,0 +1,12 @@
+{
+  "name": "结构化动作（非流式 JSON）",
+  "request": {
+    "workflow": "support_assistant",
+    "query": "请帮我登记一个问题：登录后偶尔会自动退出，希望尽快排查。"
+  },
+  "expect": {
+    "answer_type": "action",
+    "answer_fields": ["action", "target", "result"]
+  },
+  "rubric": "answer 应包含 action/target/result 三个字段，action 为允许值之一，result 给出可向用户确认或反馈的信息"
+}

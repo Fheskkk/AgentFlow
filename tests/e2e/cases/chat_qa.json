@@ -1,0 +1,13 @@
+{
+  "name": "知识库问答（chat 流式）",
+  "request": {
+    "workflow": "knowledge_qa",
+    "query": "退换货政策是什么？"
+  },
+  "expect": {
+    "answer_type": "chat",
+    "min_tokens": 1,
+    "answer_fields": ["content"]
+  },
+  "rubric": "回答应覆盖 7 天无理由退货、换货期限、不支持退换的商品类型与退款时效，表述准确、不编造资料之外的具体数字"
+}

@@ -1,0 +1,34 @@
+{
+  "name": "knowledge_qa",
+  "description": "基础知识库问答：检索指定知识库并流式回答，支持意图拆解与可选 rerank。",
+  "answer_nodes": ["answer"],
+  "nodes": [
+    {
+      "id": "kb_1",
+      "type": "kb_search",
+      "config": {
+        "kb": "support",
+        "query": "{{input.query}}",
+        "top_k": 5,
+        "query_expand": true,
+        "intents_max": 4,
+        "per_intent_top_k": 3
+      }
+    },
+    {
+      "id": "answer",
+      "type": "llm_answer",
+      "config": {
+        "answer_type": "chat",
+        "sentences": true,
+        "history_limit": 10,
+        "temperature": 0.3,
+        "system": "你是一个准确、友好的知识库助手。请优先依据下面的参考资料回答用户问题；参考资料没有覆盖的内容请明确说明无法确认，不要编造。\n\n参考资料：\n{{kb_1.context}}",
+        "user": "{{input.query}}"
+      }
+    }
+  ],
+  "edges": [
+    {"from": "kb_1", "to": "answer"}
+  ]
+}

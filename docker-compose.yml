@@ -1,0 +1,79 @@
+services:
+  pg:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agentflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentflow}
+      POSTGRES_DB: ${POSTGRES_DB:-agentflow}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agentflow}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  minio:
+    # MinIO 社区版镜像；S3 API 兼容任意对象存储实现
+    image: bitnamilegacy/minio:latest
+    command: ["/opt/bitnami/scripts/minio/run.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-agentflow}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-agentflow-secret}
+    ports:
+      - "127.0.0.1:9001:9001"   # MinIO 控制台（仅本机；需远程访问时自行调整）
+    volumes:
+      - miniodata:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    build: .
+    env_file: .env
+    environment:
+      PG_DSN: postgresql://${POSTGRES_USER:-agentflow}:${POSTGRES_PASSWORD:-agentflow}@pg:5432/${POSTGRES_DB:-agentflow}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-agentflow}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-agentflow-secret}
+    ports:
+      - "8000:8000"
+    depends_on:
+      pg:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  # 一次性灌库服务：docker compose --profile seed run --rm seeder（幂等，可重复执行）
+  seeder:
+    build: .
+    profiles: ["seed"]
+    env_file: .env
+    environment:
+      PG_DSN: postgresql://${POSTGRES_USER:-agentflow}:${POSTGRES_PASSWORD:-agentflow}@pg:5432/${POSTGRES_DB:-agentflow}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-agentflow}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-agentflow-secret}
+    command: python -m seeder.main
+    volumes:
+      - ./seed:/app/seed
+    depends_on:
+      pg:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  miniodata:
